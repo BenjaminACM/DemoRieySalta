@@ -1,0 +1,75 @@
+name: Publicar en GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  artifact:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/configure-pages@v5
+        id: pages
+      - name: Preparar archivos estáticos
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          test -s dist/index.html
+          test -s dist/catalogo.html
+          test -d dist/assets
+          test -n "$PAGES_URL"
+          sed -i "s|https://rie-y-salta-chile.spunkydrive.chatgpt.site|${PAGES_URL%/}|g" \
+            dist/*.html dist/robots.txt dist/sitemap.xml
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist
+
+  deploy:
+    needs: artifact
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verificar el sitio publicado
+        env:
+          PAGES_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          base_url="${PAGES_URL%/}"
+          for attempt in {1..12}; do
+            if curl -fsSL "$base_url/" -o /tmp/rieysalta-home.html &&
+              grep -q 'id="quote-form"' /tmp/rieysalta-home.html; then
+              break
+            fi
+            if [ "$attempt" -eq 12 ]; then
+              echo "::error::La URL pública todavía no muestra la portada del sitio."
+              exit 1
+            fi
+            sleep 5
+          done
+
+          curl -fsSL "$base_url/catalogo.html" -o /tmp/rieysalta-catalogo.html
+          grep -q 'data-catalog' /tmp/rieysalta-catalogo.html
+          grep -q 'href="catalogo.html"' /tmp/rieysalta-home.html
+          grep -q 'href="./"' /tmp/rieysalta-catalogo.html
+
+          for resource in privacidad.html sitemap.xml robots.txt \
+            assets/hero.webp assets/logo.webp assets/favicon.png assets/estrella.webp \
+            assets/site.css assets/site.js assets/catalog.js \
+            assets/fredoka.woff2 assets/nunito-sans.woff2; do
+            curl --retry 3 -fsSL "$base_url/$resource" -o /dev/null
+          done
